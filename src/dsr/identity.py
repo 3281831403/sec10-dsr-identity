@@ -12,13 +12,13 @@ FIELDS = ("type", "subject", "assurance", "authority", "received")
 TYPES = ("access", "erase", "portability", "rectify")
 ASSURANCES = ("none", "basic", "strong")
 AUTHORITIES = ("self", "guardian", "agent")
-DAYS = {"access": 45, "portability": 30, "erase": 45, "rectify": 45}
-STATES = ("received", "verifying", "verified", "fulfilled", "rejected")
+DAYS = {"access": 30, "portability": 30, "erase": 45, "rectify": 45}
+STATES = ("received", "verifying", "fulfilled", "rejected")
 EVENTS = ("verify", "fulfill", "reject")
 TERMINAL = ("fulfilled", "rejected")
 TRANSITIONS = {
     ("received", "verify"): "verifying",
-    ("verifying", "fulfill"): "verified",
+    ("verifying", "fulfill"): "fulfilled",
     ("verifying", "reject"): "rejected",
 }
 _ERROR = "invalid data subject request"
@@ -29,6 +29,7 @@ def parse_request(text):
     if not isinstance(text, str):
         raise ValueError(_ERROR)
     fields = {}
+    seen = set()
     for part in (item.strip() for item in text.split(";")):
         if not part:
             continue
@@ -37,11 +38,11 @@ def parse_request(text):
         value = value.strip().lower()
         if not separator or not key or not value:
             raise ValueError(_ERROR)
+        if key in seen:
+            raise ValueError(_ERROR)
+        seen.add(key)
         if key not in FIELDS:
-            continue
-        if key in fields:
-            fields[key] = value
-            continue
+            raise ValueError(_ERROR)
         fields[key] = value
     for name in FIELDS:
         if name not in fields:
@@ -54,7 +55,7 @@ def check_request_type(value):
     if not isinstance(value, str):
         raise ValueError(_ERROR)
     text = value.strip().lower()
-    if not text:
+    if text not in TYPES:
         raise ValueError(_ERROR)
     return text
 
@@ -64,7 +65,7 @@ def check_assurance(value):
     if not isinstance(value, str):
         raise ValueError(_ERROR)
     text = value.strip().lower()
-    if text not in ASSURANCES[:2]:
+    if text not in ASSURANCES:
         raise ValueError(_ERROR)
     return text
 
@@ -74,7 +75,7 @@ def check_authority(value):
     if not isinstance(value, str):
         raise ValueError(_ERROR)
     text = value.strip().lower()
-    if text not in ("self", "guardian"):
+    if text not in AUTHORITIES:
         raise ValueError(_ERROR)
     return text
 
@@ -96,11 +97,11 @@ def decide(request_type, assurance, authority, remaining):
     capacity = check_authority(authority)
     if isinstance(remaining, bool) or not isinstance(remaining, int):
         raise ValueError(_ERROR)
-    if capacity == "agent":
+    if capacity == "agent" and kind in ("erase", "rectify"):
         return "reject"
     if level == "none":
         return "reject"
-    if level == "basic" and kind in ("erase",):
+    if level == "basic" and kind in ("erase", "rectify"):
         return "step_up"
     if remaining <= 3:
         return "expedite"
@@ -172,7 +173,6 @@ def evaluate(text, ctx):
     decision = decide(kind, level, capacity, deadline - now)
     if decision == "reject":
         return result
-    result["deadline"] = deadline
     result["stage"] = "state"
     result["reason"] = "bad_transition"
     try:
@@ -180,6 +180,7 @@ def evaluate(text, ctx):
     except ValueError:
         return result
     result["state"] = settled
+    result["deadline"] = deadline
     result["verdict"] = decision
     result["stage"] = "settle"
     result["reason"] = ""
